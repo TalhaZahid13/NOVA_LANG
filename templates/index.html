@@ -7,7 +7,9 @@
     <title>NovaLang IDE & Compiler Visualizer</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Inter:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
@@ -21,14 +23,14 @@
                     <span class="badge">Core Engine v1.0</span>
                 </div>
             </div>
-            
+
             <nav class="nav-menu">
                 <div class="menu-label">Compiler Pipeline</div>
                 <button class="nav-item active" data-phase="lexical">
                     <span class="phase-num">01</span> Lexical Analysis
                 </button>
-                <button class="nav-item disabled" data-phase="parsing">
-                    <span class="phase-num">02</span> Syntax Analysis <span class="lock-icon">🔒</span>
+                <button class="nav-item" data-phase="parsing">
+                    <span class="phase-num">02</span> Syntax Analysis
                 </button>
                 <button class="nav-item disabled" data-phase="semantic">
                     <span class="phase-num">03</span> Semantic Analysis <span class="lock-icon">🔒</span>
@@ -43,7 +45,7 @@
                     <span class="phase-num">06</span> Machine Execution <span class="lock-icon">🔒</span>
                 </button>
             </nav>
-            
+
             <div class="sidebar-status">
                 <div class="status-indicator online"></div>
                 <span>Lexical Engine Active</span>
@@ -56,22 +58,35 @@
                     <h1>NovaLang Compiler Simulator</h1>
                     <p class="subtitle">Multi-phase compilation environment tracking stream analysis.</p>
                 </div>
-                
+
                 <div class="controls-panel">
                     <div class="select-wrapper">
                         <label for="phaseSelect">Target Phase</label>
                         <select id="phaseSelect">
                             <option value="lexical">Lexical Analysis (Tokenize)</option>
-                            <option value="parsing" disabled>Parsing (Coming Soon)</option>
+                            <option value="parsing">Parsing</option>
                             <option value="semantic" disabled>Semantic Analysis (Coming Soon)</option>
                             <option value="optimization" disabled>Optimization (Coming Soon)</option>
                             <option value="codegen" disabled>Code Generation (Coming Soon)</option>
                             <option value="execution" disabled>Execution (Coming Soon)</option>
                         </select>
                     </div>
+                    <div class="select-wrapper" style="margin-left:12px;">
+                        <label for="parserMode">Parser Mode</label>
+                        <select id="parserMode">
+                            <option value="L0">L0 (Recursive‑Descent)</option>
+                            <option value="L1">L1 (Table/LL‑style)</option>
+                            <option value="SLR">SLR(1)</option>
+                            <option value="LR1">LR(1)</option>
+                            <option value="LALR">LALR(1)</option>
+                        </select>
+                    </div>
                     <button type="submit" form="codeForm" id="runPhaseButton" class="btn-primary">
                         <span>Compile & Run</span>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                        </svg>
                     </button>
                 </div>
             </header>
@@ -87,24 +102,25 @@
                             <div class="line-numbers">
                                 <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
                             </div>
-                            <textarea id="codeInput" placeholder="// Enter your NovaLang code here...&#10;let x = 42;&#10;if (x > 10) {&#10;    print(&quot;Hello Nova&quot;);&#10;}"></textarea>
+                            <textarea id="codeInput"
+                                placeholder="// Enter your NovaLang code here...&#10;let x = 42;&#10;if (x > 10) {&#10;    print(&quot;Hello Nova&quot;);&#10;}"></textarea>
                         </div>
                     </form>
                 </section>
 
                 <section class="panel output-panel">
-    <div class="panel-header">
-        <h3>Pipeline Output</h3>
-        <div class="output-tabs">
-            <span class="tab active">Tokens Stream</span>
-            <span class="tab">Symbol Table</span>
-        </div>
-    </div>
-    <div class="output-body">
-        <div id="tokensOutput" class="console-box token-grid">
-            </div>
-    </div>
-</section>
+                    <div class="panel-header">
+                        <h3>Pipeline Output</h3>
+                        <div class="output-tabs">
+                            <span class="tab active">Tokens Stream</span>
+                            <span class="tab">Symbol Table</span>
+                        </div>
+                    </div>
+                    <div class="output-body">
+                        <div id="tokensOutput" class="console-box token-grid">
+                        </div>
+                    </div>
+                </section>
             </div>
         </main>
     </div>

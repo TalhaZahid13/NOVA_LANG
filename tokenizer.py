@@ -2,37 +2,43 @@
 import re
 from tokens import KEYWORDS, OPERATORS, TOKENS
 
-# Function to check if a word is a keyword
+
 def is_keyword(word):
     return word in KEYWORDS
 
-# Function to check if a string is an operator
-def is_operator(symbol):
-    return symbol in OPERATORS
 
-# Function to tokenize an input string
 def tokenize(input_string):
     tokens = []
-    
-    # Updated regex pattern to match NovaLang code properly
-    regex = r"([a-zA-Z_][a-zA-Z0-9_]*)|([0-9]+(?:\.[0-9]+)?)|(['\"].*?['\"])|([+\-*/%=&|!<>]{1,2})|([();,{}()])"
 
-    matches = re.finditer(regex, input_string)
+    # Regex groups: identifier | float | int | string (single or double) | operator | symbol
+    regex = r"([a-zA-Z_][a-zA-Z0-9_]*)|(\d+\.\d+)|(\d+)|(\".*?\"|'.*?')|([+\-*/%=&|!<>]{1,2})|([(){};,])"
 
-    for match in matches:
-        identifier, number, string_literal, operator, symbol = match.groups()
+    for match in re.finditer(regex, input_string):
+        identifier, float_num, int_num, string_literal, operator, symbol = match.groups()
 
         if identifier:
-            if is_keyword(identifier):
-                tokens.append({'type': TOKENS['KEYWORD'], 'value': identifier})
+            low = identifier
+            if is_keyword(low):
+                # Booleans yes/no treated specially
+                if low == 'yes':
+                    tokens.append({'type': TOKENS['BOOL_CONST'], 'value': True})
+                elif low == 'no':
+                    tokens.append({'type': TOKENS['BOOL_CONST'], 'value': False})
+                else:
+                    tokens.append({'type': TOKENS['KEYWORD'], 'value': low})
             else:
                 tokens.append({'type': TOKENS['IDENTIFIER'], 'value': identifier})
-        elif number:
-            tokens.append({'type': TOKENS['INT_CONST'], 'value': number})
+        elif float_num:
+            tokens.append({'type': TOKENS['FLOAT_CONST'], 'value': float(float_num)})
+        elif int_num:
+            tokens.append({'type': TOKENS['INT_CONST'], 'value': int(int_num)})
         elif string_literal:
-            tokens.append({'type': TOKENS['STRING_CONST'], 'value': string_literal})
+            # strip surrounding quotes
+            sval = string_literal[1:-1]
+            tokens.append({'type': TOKENS['STRING_CONST'], 'value': sval})
         elif operator:
-            tokens.append({'type': TOKENS['OPERATOR'], 'value': OPERATORS.get(operator, operator)})
+            # keep operator symbol as value (e.g. '==', '>=')
+            tokens.append({'type': TOKENS['OPERATOR'], 'value': operator})
         elif symbol:
             if symbol == ';':
                 tokens.append({'type': TOKENS['SEMICOLON'], 'value': symbol})

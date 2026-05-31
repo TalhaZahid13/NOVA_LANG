@@ -16,6 +16,7 @@ document.getElementById("codeForm").addEventListener("submit", function(event) {
     event.preventDefault();
     const code = document.getElementById("codeInput").value;
     const phase = document.getElementById("phaseSelect").value;
+    const parserMode = (document.getElementById('parserMode') || {value: 'L0'}).value;
     const out = document.getElementById("tokensOutput");
 
     if (phase === "lexical") {
@@ -62,6 +63,47 @@ document.getElementById("codeForm").addEventListener("submit", function(event) {
         .catch(err => {
             out.innerHTML = `<div class="error-msg" style="color: #ef4444; font-weight: 500;">❌ Error: ${err.message}</div>`;
         });
+    } else if (phase === 'parsing') {
+        out.innerHTML = '<div class="placeholder-msg">🧭 Parsing program...</div>';
+        fetch('/parse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `code=${encodeURIComponent(code)}&parserMode=${encodeURIComponent(parserMode)}` })
+        .then(async r => {
+            const j = await r.json().catch(() => null);
+            if (!r.ok) {
+                const msg = (j && j.errors) ? j.errors.join('\n') : `HTTP ${r.status}`;
+                throw new Error(msg);
+            }
+            return j;
+        })
+        .then(j => {
+            if (!j || typeof j.ast === 'undefined') {
+                out.innerHTML = '<div class="error-msg">No AST returned from server (check server logs).</div>';
+                return;
+            }
+            out.innerHTML = `<pre>${JSON.stringify(j.ast, null, 2)}</pre>`;
+        })
+        .catch(e => out.innerHTML = `<div class="error-msg">${e.message}</div>`);
+    } else if (phase === 'semantic') {
+        out.innerHTML = '<div class="placeholder-msg">🔎 Performing semantic analysis...</div>';
+        fetch('/analyze', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `code=${encodeURIComponent(code)}&parserMode=${encodeURIComponent(parserMode)}` })
+        .then(async r => {
+            if (!r.ok) throw new Error((await r.json()).errors || 'Analysis failed');
+            return r.json();
+        })
+        .then(j => { out.innerHTML = `<pre>${JSON.stringify(j, null, 2)}</pre>` })
+        .catch(e => out.innerHTML = `<div class="error-msg">${e.message}</div>`);
+    } else if (phase === 'execution') {
+        out.innerHTML = '<div class="placeholder-msg">▶️ Executing program...</div>';
+        fetch('/execute', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `code=${encodeURIComponent(code)}&parserMode=${encodeURIComponent(parserMode)}` })
+        .then(async r => {
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.errors || 'Execution failed');
+            if (j.outputs && j.outputs.length) {
+                out.innerHTML = `<pre>${j.outputs.join('\n')}</pre>`;
+            } else {
+                out.innerHTML = '<div class="placeholder-msg">(no output)</div>';
+            }
+        })
+        .catch(e => out.innerHTML = `<div class="error-msg">${e.message}</div>`);
     } else {
         out.innerHTML = `<div class="placeholder-msg">🛠️ <strong>${prettyPhaseName(phase)}</strong>: Feature Under Construction...</div>`;
     }
