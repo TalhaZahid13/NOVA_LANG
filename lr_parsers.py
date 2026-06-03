@@ -291,8 +291,8 @@ def build_and_parse(tokens, mode='SLR'):
         ('Type', ['letter']),
         ('Type', ['flag']),
         ('Assignment', ['IDENT','EXPR',';']),
-        ('ShowStmt', ['show','(','EXPR',')',';']),
-        ('IfStmt', ['check','(','EXPR',')','Block','OptionalOtherwise']),
+        ('ShowStmt', ['show','EXPR',';']),
+        ('IfStmt', ['check','EXPR','Block','OptionalOtherwise']),
         ('OptionalOtherwise', []),
         ('OptionalOtherwise', ['otherwise','Block'])
     ]
@@ -342,14 +342,13 @@ def build_and_parse(tokens, mode='SLR'):
                 name = popped_vals[0].get('val')
                 val = popped_vals[1].get('ast')
                 node = {'node':'Assignment', 'name': name, 'value': val}
-            elif A == 'ShowStmt' and rhs == ['show','(','EXPR',')',';']:
-                expr = popped_vals[2].get('ast')
+            elif A == 'ShowStmt' and rhs == ['show','EXPR',';']:
+                expr = popped_vals[1].get('ast')
                 node = {'node':'Show', 'expr': expr}
             elif A == 'IfStmt':
-                cond = popped_vals[2].get('ast')
-                # popped_vals[4] is {'ast': Block_node} — unwrap
-                then_block = popped_vals[4].get('ast') if len(popped_vals) > 4 else []
-                else_block = popped_vals[5].get('ast') if len(popped_vals) > 5 else None
+                cond = popped_vals[1].get('ast')
+                then_block = popped_vals[2].get('ast') if len(popped_vals) > 2 else []
+                else_block = popped_vals[3].get('ast') if len(popped_vals) > 3 else None
                 node = {'node':'If', 'cond': cond, 'then': then_block, 'else': else_block}
             elif A == 'Block' and rhs == ['{','Stmts','}']:
                 # popped_vals[1] is {'ast': [...]} — unwrap the Stmts list
@@ -368,6 +367,8 @@ def build_and_parse(tokens, mode='SLR'):
                 # popped_vals[1] is {'ast': {'node':'Block','stmts':[...]}} — extract stmts
                 block = popped_vals[1].get('ast', {})
                 node = {'node':'Program', 'body': block.get('stmts', [])}
+            elif A == 'Stmt':
+                node = popped_vals[0].get('ast')
             elif A == 'Type' and rhs and rhs[0] in ('num','decimal','word','letter','flag'):
                 node = {'sym': rhs[0]}
             elif A == 'OptionalOtherwise' and rhs == []:
