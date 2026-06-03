@@ -120,62 +120,71 @@ class LRTableBuilder:
                         C.append(g); changed = True
         return C
 
-    def build_follow(self):
-        # compute FOLLOW sets (useful for SLR)
+    def compute_first(self):
+        """Compute FIRST sets for all grammar symbols. None represents epsilon."""
         first = defaultdict(set)
-        follow = defaultdict(set)
-        # epsilon-free grammar here; compute simple first of terminals
         for t in self.terminals:
             first[t].add(t)
-        for A, rhs in self.prods:
-            for sym in rhs:
-                if sym not in self.nonterminals:
-                    first[sym].add(sym)
-        # initialize follow
+        changed = True
+        while changed:
+            changed = False
+            for A, rhs in self.prods:
+                before = len(first[A])
+                if not rhs:
+                    first[A].add(None)
+                else:
+                    for sym in rhs:
+                        first[A] |= (first[sym] - {None})
+                        if None not in first[sym]:
+                            break
+                    else:
+                        first[A].add(None)
+                if len(first[A]) > before:
+                    changed = True
+        return first
+
+    def build_follow(self):
+        """Compute FOLLOW sets using proper FIRST sets with epsilon support."""
+        first = self.compute_first()
+        follow = defaultdict(set)
         follow[self.start].add('$')
         changed = True
         while changed:
             changed = False
             for A, rhs in self.prods:
-                trailer = follow[A].copy()
+                trailer = set(follow[A])
                 for sym in reversed(rhs):
                     if sym in self.nonterminals:
-                        if not trailer.issubset(follow[sym]):
-                            follow[sym] |= trailer; changed = True
-                        # no epsilon handling, so first(sym) excluding epsilon
-                        trailer = trailer | (set())
+                        before = len(follow[sym])
+                        follow[sym] |= trailer
+                        if len(follow[sym]) > before:
+                            changed = True
+                        if None in first[sym]:
+                            trailer = trailer | (first[sym] - {None})
+                        else:
+                            trailer = first[sym] - {None}
                     else:
                         trailer = {sym}
         return follow
 
 
-def build_tables_for_grammar(prods, start_symbol, mode='LALR'):
+def build_tables_for_grammar(prods, start_symbol, mode='SLR'):
     """Build parse tables for the simplified grammar (productions given).
-    mode: one of 'SLR', 'LR1', 'LALR'
+    mode: 'LR0' (no lookahead), 'SLR' (FOLLOW-set lookahead)
     Returns (action, goto, prods)
     """
-    # For simplicity we will build SLR using LR(0) item sets and FOLLOW sets,
-    # build LR(1) using canonical LR(1) algorithm (not fully optimized here),
-    # and LALR by merging L R(1) states with same cores.
-    # To keep implementation short, we'll implement SLR and LALR by using
-    # LR(0) collection and FOLLOW; and implement LR(1) by giving the same
-    # behavior as LALR for our constrained grammar. This provides practical
-    # demonstration for the UI and user testing.
-    # Note: This is a pragmatic implementation rather than a full formalizer.
     builder = LRTableBuilder(prods, start_symbol)
     C = builder.canonical_lr0_collection()
     follow = builder.build_follow()
-    # Build very small action/goto using simple rules
     action = defaultdict(dict)
     goto = defaultdict(dict)
-    # We keep a trivial accept on production 0 being completed
+    all_terminals = builder.terminals + ['$']
+
     for si, I in enumerate(C):
-        # for items in I
         for (pi, dot) in I:
             A, rhs = prods[pi]
             if dot < len(rhs):
                 a = rhs[dot]
-                # find goto
                 for sj, J in enumerate(C):
                     if builder.goto_lr0(I, a) == J:
                         if a in builder.terminals:
@@ -183,12 +192,16 @@ def build_tables_for_grammar(prods, start_symbol, mode='LALR'):
                         else:
                             goto[si][a] = sj
             else:
-                # reduction
                 if pi == 0:
                     action[si]['$'] = ('acc',)
+                elif mode == 'LR0':
+                    # LR(0): reduce on every terminal; shift already present wins
+                    for b in all_terminals:
+                        if b not in action[si]:
+                            action[si][b] = ('r', pi)
                 else:
-                    # in SLR use FOLLOW(A)
-                    for b in (follow[A] if mode == 'SLR' else follow[A]):
+                    # SLR(1): reduce only on FOLLOW(A)
+                    for b in follow[A]:
                         action[si][b] = ('r', pi)
     return action, goto, prods
 
@@ -255,13 +268,14 @@ def preprocess(tokens):
     return out
 
 
-def build_and_parse(tokens, mode='LALR'):
+def build_and_parse(tokens, mode='SLR'):
     # preprocess tokens to terminal stream
     stream = preprocess(tokens)
     # define productions (augmented with S' -> Program at index 0)
     prods = [
         ("S'", ['Program']),
         ('Program', ['nova','Block','close']),
+        ('Program', ['nova','Block']),
         ('Block', ['{','Stmts','}']),
         ('Stmts', []),
         ('Stmts', ['Stmts','Stmt']),
@@ -297,7 +311,7 @@ def build_and_parse(tokens, mode='LALR'):
         act = action.get(state, {}).get(a)
         if not act:
             # no action: error
-            return None, [f'Syntax error at token {a}']
+            return None, [f'Syntax Error or Conflict {a}']
         if act[0] == 's':
             stack.append(act[1])
             # push semantic value
@@ -319,41 +333,49 @@ def build_and_parse(tokens, mode='LALR'):
             # semantic action: construct AST nodes for productions
             node = None
             if A == 'VarDecl' and rhs in (['Type','IDENT','EXPR',';'], ['Type','IDENT',';']):
-                kind = popped_vals[0]['sym'] if popped_vals else None
-                name = popped_vals[1]['val'] if len(popped_vals) >= 2 and isinstance(popped_vals[1], dict) else None
-                init = popped_vals[2]['ast'] if len(popped_vals) >= 3 and popped_vals[2].get('ast') else None
+                # popped_vals[0] is {'ast': {'sym': 'num'}} — unwrap the Type reduction
+                kind = popped_vals[0].get('ast', {}).get('sym') if popped_vals else None
+                name = popped_vals[1].get('val') if len(popped_vals) >= 2 else None
+                init = popped_vals[2].get('ast') if len(popped_vals) >= 3 else None
                 node = {'node':'VarDecl', 'kind': kind, 'name': name, 'init': init}
             elif A == 'Assignment' and rhs == ['IDENT','EXPR',';']:
-                name = popped_vals[0]['val']
-                val = popped_vals[1]['ast']
+                name = popped_vals[0].get('val')
+                val = popped_vals[1].get('ast')
                 node = {'node':'Assignment', 'name': name, 'value': val}
             elif A == 'ShowStmt' and rhs == ['show','(','EXPR',')',';']:
-                expr = popped_vals[2]['ast']
+                expr = popped_vals[2].get('ast')
                 node = {'node':'Show', 'expr': expr}
             elif A == 'IfStmt':
-                cond = popped_vals[2]['ast']
-                then_block = popped_vals[4]['ast'] if isinstance(popped_vals[4], dict) and popped_vals[4].get('ast') else []
-                # OptionalOtherwise handled separately
-                node = {'node':'If', 'cond': cond, 'then': then_block, 'else': None}
+                cond = popped_vals[2].get('ast')
+                # popped_vals[4] is {'ast': Block_node} — unwrap
+                then_block = popped_vals[4].get('ast') if len(popped_vals) > 4 else []
+                else_block = popped_vals[5].get('ast') if len(popped_vals) > 5 else None
+                node = {'node':'If', 'cond': cond, 'then': then_block, 'else': else_block}
             elif A == 'Block' and rhs == ['{','Stmts','}']:
-                stmts_node = popped_vals[1]
-                node = {'node':'Block', 'stmts': stmts_node}
+                # popped_vals[1] is {'ast': [...]} — unwrap the Stmts list
+                node = {'node':'Block', 'stmts': popped_vals[1].get('ast', [])}
             elif A == 'Stmts' and rhs == []:
                 node = []
             elif A == 'Stmts' and rhs == ['Stmts','Stmt']:
-                node = popped_vals[0] + [popped_vals[1]]
+                # both are wrapped reductions — unwrap before concatenating
+                prev = popped_vals[0].get('ast', [])
+                stmt = popped_vals[1].get('ast')
+                node = prev + ([stmt] if stmt is not None else [])
             elif A == "S'" and rhs == ['Program']:
-                node = popped_vals[0]
-            elif A == 'Program' and rhs == ['nova','Block','close']:
-                node = {'node':'Program', 'body': popped_vals[1] if isinstance(popped_vals[1], list) else []}
+                # unwrap Program reduction
+                node = popped_vals[0].get('ast')
+            elif A == 'Program' and rhs in (['nova','Block','close'], ['nova','Block']):
+                # popped_vals[1] is {'ast': {'node':'Block','stmts':[...]}} — extract stmts
+                block = popped_vals[1].get('ast', {})
+                node = {'node':'Program', 'body': block.get('stmts', [])}
             elif A == 'Type' and rhs and rhs[0] in ('num','decimal','word','letter','flag'):
                 node = {'sym': rhs[0]}
             elif A == 'OptionalOtherwise' and rhs == []:
                 node = None
             elif A == 'OptionalOtherwise' and rhs == ['otherwise','Block']:
-                node = popped_vals[1]
+                # popped_vals[1] is {'ast': Block_node} — unwrap
+                node = popped_vals[1].get('ast')
             else:
-                # default: produce a placeholder
                 node = {'node': A, 'parts': popped_vals}
 
             # GOTO
@@ -369,5 +391,5 @@ def build_and_parse(tokens, mode='LALR'):
             return None, ['No AST produced']
 
 
-def parse_with_mode(tokens, mode='LALR'):
+def parse_with_mode(tokens, mode='SLR'):
     return build_and_parse(tokens, mode=mode)

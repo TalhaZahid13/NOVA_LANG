@@ -30,6 +30,18 @@ def parse_code():
     return jsonify({'ast': ast})
 
 
+@app.route('/symbol-table', methods=['POST'])
+def symbol_table():
+    code = request.form['code']
+    mode = request.form.get('parserMode', 'L0')
+    tokens = tokenize(code)
+    ast, errors = parse(tokens, mode=mode)
+    if errors:
+        return jsonify({'errors': errors}), 400
+    result = semantic.analyze(ast)
+    return jsonify(result)
+
+
 @app.route('/analyze', methods=['POST'])
 def analyze_code():
     code = request.form['code']

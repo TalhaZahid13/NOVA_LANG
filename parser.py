@@ -184,11 +184,9 @@ def parse(tokens, mode='L0'):
     mode = (mode or 'L0').upper()
     if mode == 'L1':
         return parse_ll1(tokens)
-    if mode in ('SLR', 'LR1', 'LALR'):
-        # Lazy import avoids circular dependency (lr_parsers imports ParseError).
+    if mode in ('SLR', 'LR0'):
         from lr_parsers import parse_with_mode
         return parse_with_mode(tokens, mode=mode)
-    # Default to recursive-descent (L0)
     return parse_recursive(tokens)
 
 
@@ -363,7 +361,3 @@ def parse_ll1(tokens):
         return None, [str(e)]
 
 
-def parse(tokens, mode='L0'):
-    if mode == 'L1':
-        return parse_ll1(tokens)
-    return parse_recursive(tokens)

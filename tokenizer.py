@@ -1,6 +1,6 @@
 # tokenizer.py
 import re
-from tokens import KEYWORDS, OPERATORS, TOKENS
+from tokens import KEYWORDS, KEYWORD_ALIASES, OPERATORS, TOKENS
 
 
 def is_keyword(word):
@@ -19,7 +19,7 @@ def tokenize(input_string):
         if identifier:
             low = identifier
             if is_keyword(low):
-                # Booleans yes/no treated specially
+                low = KEYWORD_ALIASES.get(low, low)  # normalize alias -> canonical
                 if low == 'yes':
                     tokens.append({'type': TOKENS['BOOL_CONST'], 'value': True})
                 elif low == 'no':

@@ -1,9 +1,14 @@
 # tokens.py
 KEYWORDS = [
-    'nova', 'close', 'num', 'decimal', 'word', 'letter', 'flag', 'yes', 'no',
+    'nova', 'close', 'num', 'decimal', 'dec', 'word', 'letter', 'flag', 'yes', 'no',
     'check', 'otherwise', 'repeat', 'cycle', 'show', 'take', 'send', 'task',
     'stop', 'skip'
 ]
+
+# Keyword aliases — normalized to canonical form before further processing
+KEYWORD_ALIASES = {
+    'dec': 'decimal',
+}
 
 OPERATORS = {
     '+': 'NOVA_ADD',
