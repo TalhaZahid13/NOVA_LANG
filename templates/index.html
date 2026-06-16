@@ -1,213 +1,288 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NovaLang IDE</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-        href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Inter:wght@300;400;500;600;700&display=swap"
-        rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NovaLang IDE — Compiler Construction</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-
 <body>
-    <div class="app-container">
 
-        <!-- ── Sidebar ─────────────────────────────────────────────────── -->
-        <aside class="sidebar">
-            <div class="brand">
-                <div class="logo-box">NL</div>
-                <div class="brand-text">
-                    <h2>NovaLang</h2>
-                    <span class="badge">Core Engine v1.0</span>
-                </div>
-            </div>
+<div class="app">
 
-            <nav class="nav-menu">
-                <div class="menu-label">Compiler Pipeline</div>
-                <button class="nav-item active" data-phase="lexical">
-                    <span class="nav-left"><span class="phase-num">01</span>Lexical Analysis</span>
-                </button>
-                <button class="nav-item" data-phase="parsing">
-                    <span class="nav-left"><span class="phase-num">02</span>Syntax Analysis</span>
-                </button>
-                <button class="nav-item disabled" data-phase="semantic">
-                    <span class="nav-left"><span class="phase-num">03</span>Semantic Analysis</span>
-                    <span class="lock-icon">🔒</span>
-                </button>
-                <button class="nav-item disabled" data-phase="optimization">
-                    <span class="nav-left"><span class="phase-num">04</span>Intermediate Opt.</span>
-                    <span class="lock-icon">🔒</span>
-                </button>
-                <button class="nav-item disabled" data-phase="codegen">
-                    <span class="nav-left"><span class="phase-num">05</span>Code Generation</span>
-                    <span class="lock-icon">🔒</span>
-                </button>
-                <button class="nav-item disabled" data-phase="execution">
-                    <span class="nav-left"><span class="phase-num">06</span>Machine Execution</span>
-                    <span class="lock-icon">🔒</span>
-                </button>
-            </nav>
+  <!-- ══════════════════════════════ SIDEBAR ══════════════════════════════ -->
+  <aside class="sidebar" id="sidebar">
 
-            <div class="sidebar-footer">
-                <div class="status-dot online"></div>
-                <span id="sidebarStatus">Lexical Engine Active</span>
-            </div>
-        </aside>
-
-        <!-- ── Main workspace ──────────────────────────────────────────── -->
-        <main class="workspace">
-
-            <!-- IDE Toolbar -->
-            <header class="ide-toolbar">
-                <div class="toolbar-left">
-                    <div class="file-tab">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                        </svg>
-                        <span>main.nova</span>
-                    </div>
-                </div>
-
-                <div class="pipeline-steps" id="pipelineSteps">
-                    <button class="pipe-step active" data-phase="lexical">
-                        <span class="pipe-num">01</span>
-                        <span class="pipe-label">Lexical</span>
-                    </button>
-                    <span class="pipe-chevron">›</span>
-                    <button class="pipe-step" data-phase="parsing">
-                        <span class="pipe-num">02</span>
-                        <span class="pipe-label">Syntax</span>
-                    </button>
-                    <span class="pipe-chevron">›</span>
-                    <button class="pipe-step disabled" data-phase="semantic">
-                        <span class="pipe-num">03</span>
-                        <span class="pipe-label">Semantic</span>
-                    </button>
-                    <span class="pipe-chevron">›</span>
-                    <button class="pipe-step disabled" data-phase="optimization">
-                        <span class="pipe-num">04</span>
-                        <span class="pipe-label">Optimize</span>
-                    </button>
-                    <span class="pipe-chevron">›</span>
-                    <button class="pipe-step disabled" data-phase="codegen">
-                        <span class="pipe-num">05</span>
-                        <span class="pipe-label">CodeGen</span>
-                    </button>
-                </div>
-
-                <div class="toolbar-right">
-                    <div class="parser-control" id="parserModeGroup">
-                        <label class="ctrl-label">Parser</label>
-                        <div class="custom-select-wrap">
-                            <select id="parserMode">
-                                <option value="L0">Recursive Descent Parser</option>
-                                <option value="L1">Predictive LL(1)</option>
-                                <option value="SLR">SLR(1)</option>
-                                <option value="LR0">LR(0)</option>
-                            </select>
-                            <svg class="sel-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                stroke="currentColor" stroke-width="2.5">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Hidden phase select kept for JS compat -->
-            <select id="phaseSelect" style="display:none">
-                <option value="lexical">Lexical Analysis</option>
-                <option value="parsing">Parsing</option>
-                <option value="semantic">Semantic Analysis</option>
-                <option value="optimization">Optimization</option>
-                <option value="codegen">Code Generation</option>
-                <option value="execution">Execution</option>
-            </select>
-
-            <!-- Editor + Output -->
-            <div class="editor-layout" id="editorLayout">
-
-                <!-- Source editor -->
-                <section class="editor-pane" id="editorPane">
-                    <div class="pane-header">
-                        <div class="pane-header-left">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" class="pane-icon">
-                                <polyline points="16 18 22 12 16 6" />
-                                <polyline points="8 6 2 12 8 18" />
-                            </svg>
-                            <span class="pane-title">Source Code</span>
-                        </div>
-                        <div class="pane-header-right">
-                            <span class="lang-badge">NovaLang</span>
-                            <button type="submit" form="codeForm" class="compile-btn" id="runBtn">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <polygon points="5 3 19 12 5 21 5 3" />
-                                </svg>
-                                <span>Compile &amp; Run</span>
-                            </button>
-                        </div>
-                    </div>
-                    <form id="codeForm" class="editor-form">
-                        <div class="editor-wrapper">
-                            <div class="line-numbers" id="lineNumbers"></div>
-                            <textarea id="codeInput" spellcheck="false"
-                                placeholder="nova {&#10;    num x = 42;&#10;    show(x);&#10;}&#10;close"></textarea>
-                        </div>
-                    </form>
-                </section>
-
-                <!-- Drag resizer -->
-                <div class="pane-resizer" id="paneResizer">
-                    <div class="resizer-handle"></div>
-                </div>
-
-                <!-- Output -->
-                <section class="output-pane" id="outputPane">
-                    <div class="pane-header">
-                        <div class="pane-header-left">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" class="pane-icon">
-                                <rect x="3" y="3" width="18" height="18" rx="2" />
-                                <line x1="3" y1="9" x2="21" y2="9" />
-                                <line x1="9" y1="21" x2="9" y2="9" />
-                            </svg>
-                            <span class="pane-title">Pipeline Output</span>
-                        </div>
-                        <div class="out-tabs">
-                            <button class="out-tab active">Tokens / AST</button>
-                            <button class="out-tab">Symbol Table</button>
-                        </div>
-                    </div>
-                    <div class="output-body">
-                        <div id="tokensOutput" class="console-box token-grid"></div>
-                    </div>
-                </section>
-
-            </div>
-
-            <!-- Status bar -->
-            <footer class="status-bar">
-                <div class="status-left">
-                    <span class="status-led online"></span>
-                    <span id="statusPhaseLabel">Lexical Analysis</span>
-                </div>
-                <div class="status-right">
-                    <span id="statusParserLabel"></span>
-                    <span class="status-divider"></span>
-                    <span>NovaLang v1.0</span>
-                </div>
-            </footer>
-
-        </main>
+    <div class="brand">
+      <div class="brand-logo">
+        <span class="logo-nl">NL</span>
+        <div class="logo-ring"></div>
+      </div>
+      <div class="brand-info">
+        <h1 class="brand-title">NovaLang</h1>
+        <span class="brand-sub">Compiler IDE v2.0</span>
+      </div>
     </div>
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
-</body>
 
+    <div class="nav-section-label">Compiler Pipeline</div>
+
+    <nav class="phase-nav" id="phaseNav">
+      <button class="phase-btn active" data-phase="lexical">
+        <span class="phase-num">01</span>
+        <span class="phase-meta">
+          <span class="phase-name">Lexical Analysis</span>
+          <span class="phase-desc">Token stream</span>
+        </span>
+        <span class="phase-badge" id="badge-lexical"></span>
+      </button>
+
+      <div class="phase-connector"></div>
+
+      <button class="phase-btn" data-phase="syntax">
+        <span class="phase-num">02</span>
+        <span class="phase-meta">
+          <span class="phase-name">Syntax Analysis</span>
+          <span class="phase-desc">Parse tree · AST</span>
+        </span>
+        <span class="phase-badge" id="badge-syntax"></span>
+      </button>
+
+      <div class="phase-connector"></div>
+
+      <button class="phase-btn" data-phase="semantic">
+        <span class="phase-num">03</span>
+        <span class="phase-meta">
+          <span class="phase-name">Semantic Analysis</span>
+          <span class="phase-desc">Symbol table</span>
+        </span>
+        <span class="phase-badge" id="badge-semantic"></span>
+      </button>
+
+      <div class="phase-connector"></div>
+
+      <button class="phase-btn" data-phase="ir">
+        <span class="phase-num">04</span>
+        <span class="phase-meta">
+          <span class="phase-name">IR Generation</span>
+          <span class="phase-desc">Three-address code</span>
+        </span>
+        <span class="phase-badge" id="badge-ir"></span>
+      </button>
+
+      <div class="phase-connector"></div>
+
+      <button class="phase-btn" data-phase="optimization">
+        <span class="phase-num">05</span>
+        <span class="phase-meta">
+          <span class="phase-name">Optimization</span>
+          <span class="phase-desc">5 passes</span>
+        </span>
+        <span class="phase-badge" id="badge-optimization"></span>
+      </button>
+
+      <div class="phase-connector"></div>
+
+      <button class="phase-btn" data-phase="codegen">
+        <span class="phase-num">06</span>
+        <span class="phase-meta">
+          <span class="phase-name">Code Generation</span>
+          <span class="phase-desc">Assembly output</span>
+        </span>
+        <span class="phase-badge" id="badge-codegen"></span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="engine-status">
+        <span class="status-dot" id="engineDot"></span>
+        <span class="engine-label" id="engineLabel">Ready</span>
+      </div>
+      <div class="sidebar-meta">BSCS 8th Semester</div>
+    </div>
+  </aside>
+
+  <!-- ═══════════════════════════════ MAIN ════════════════════════════════ -->
+  <main class="main">
+
+    <!-- ── Toolbar ───────────────────────────────────────────────────────── -->
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <div class="file-chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+          </svg>
+          main.nova
+        </div>
+      </div>
+
+      <div class="pipeline-track" id="pipelineTrack">
+        <div class="pipe-node active" data-phase="lexical" title="Lexical Analysis">
+          <span class="pipe-n">01</span><span class="pipe-lbl">Lex</span>
+        </div>
+        <svg class="pipe-arrow" viewBox="0 0 20 8" fill="none">
+          <path d="M0 4h16M12 1l4 3-4 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="pipe-node" data-phase="syntax" title="Syntax Analysis">
+          <span class="pipe-n">02</span><span class="pipe-lbl">Syn</span>
+        </div>
+        <svg class="pipe-arrow" viewBox="0 0 20 8" fill="none">
+          <path d="M0 4h16M12 1l4 3-4 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="pipe-node" data-phase="semantic" title="Semantic Analysis">
+          <span class="pipe-n">03</span><span class="pipe-lbl">Sem</span>
+        </div>
+        <svg class="pipe-arrow" viewBox="0 0 20 8" fill="none">
+          <path d="M0 4h16M12 1l4 3-4 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="pipe-node" data-phase="ir" title="IR Generation">
+          <span class="pipe-n">04</span><span class="pipe-lbl">IR</span>
+        </div>
+        <svg class="pipe-arrow" viewBox="0 0 20 8" fill="none">
+          <path d="M0 4h16M12 1l4 3-4 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="pipe-node" data-phase="optimization" title="Optimization">
+          <span class="pipe-n">05</span><span class="pipe-lbl">Opt</span>
+        </div>
+        <svg class="pipe-arrow" viewBox="0 0 20 8" fill="none">
+          <path d="M0 4h16M12 1l4 3-4 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="pipe-node" data-phase="codegen" title="Code Generation">
+          <span class="pipe-n">06</span><span class="pipe-lbl">Gen</span>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <button class="btn-compile" id="btnCompile">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          <span id="btnLabel">Compile All</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ── Editor + Output layout ─────────────────────────────────────────── -->
+    <div class="editor-layout" id="editorLayout">
+
+      <!-- Editor Pane -->
+      <div class="pane editor-pane" id="editorPane">
+        <div class="pane-header">
+          <div class="pane-header-left">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="pane-icon">
+              <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
+            </svg>
+            <span class="pane-title">Source Editor</span>
+          </div>
+          <div class="pane-header-right">
+            <span class="lang-tag">NovaLang</span>
+            <button class="btn-sample" id="btnSample" title="Load sample program">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="12" y1="18" x2="12" y2="12"/>
+                <line x1="9" y1="15" x2="15" y2="15"/>
+              </svg>
+              Sample
+            </button>
+            <button class="btn-clear" id="btnClear" title="Clear editor">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6l-1 14H6L5 6"/>
+                <path d="M10 11v6M14 11v6"/>
+              </svg>
+              Clear
+            </button>
+          </div>
+        </div>
+        <div class="editor-body">
+          <div class="line-numbers" id="lineNumbers"></div>
+          <textarea id="codeInput" spellcheck="false" autocomplete="off"
+            placeholder="nova {&#10;    num x = 42;&#10;    show(x);&#10;}&#10;close"></textarea>
+        </div>
+      </div>
+
+      <!-- Resize handle -->
+      <div class="resizer" id="resizer">
+        <div class="resizer-bar"></div>
+      </div>
+
+      <!-- Output Pane -->
+      <div class="pane output-pane" id="outputPane">
+        <div class="pane-header" id="outputHeader">
+          <div class="pane-header-left">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="pane-icon">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <line x1="3" y1="9" x2="21" y2="9"/>
+              <line x1="9" y1="21" x2="9" y2="9"/>
+            </svg>
+            <span class="pane-title" id="outputTitle">Pipeline Output</span>
+          </div>
+          <div class="output-tabs" id="outputTabs"></div>
+        </div>
+        <div class="output-body" id="outputBody">
+          <div class="splash">
+            <div class="splash-icon">
+              <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="32" cy="32" r="30" stroke="var(--primary)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.4"/>
+                <polygon points="22,16 48,32 22,48" fill="var(--primary)" opacity="0.8"/>
+              </svg>
+            </div>
+            <p class="splash-title">NovaLang Compiler Ready</p>
+            <p class="splash-sub">Write code in the editor and click <strong>Compile All</strong> to run the full pipeline.</p>
+            <div class="splash-pipeline">
+              <span>Lexical</span>
+              <span class="sp-arrow">›</span>
+              <span>Syntax</span>
+              <span class="sp-arrow">›</span>
+              <span>Semantic</span>
+              <span class="sp-arrow">›</span>
+              <span>IR</span>
+              <span class="sp-arrow">›</span>
+              <span>Optimize</span>
+              <span class="sp-arrow">›</span>
+              <span>CodeGen</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /editor-layout -->
+
+    <!-- ── Status bar ─────────────────────────────────────────────────────── -->
+    <footer class="statusbar">
+      <div class="statusbar-left">
+        <span class="status-led" id="statusLed"></span>
+        <span id="statusPhase">Ready</span>
+      </div>
+      <div class="statusbar-center" id="statusCenter"></div>
+      <div class="statusbar-right">
+        <span id="statusInfo"></span>
+        <span class="status-div"></span>
+        <span>NovaLang v2.0</span>
+        <span class="status-div"></span>
+        <span>BSCS — Compiler Construction</span>
+      </div>
+    </footer>
+
+  </main><!-- /main -->
+</div><!-- /app -->
+
+<!-- ── Progress overlay ────────────────────────────────────────────────────── -->
+<div class="progress-overlay" id="progressOverlay">
+  <div class="progress-card">
+    <div class="progress-logo">NL</div>
+    <div class="progress-title">Compiling…</div>
+    <div class="progress-bar-wrap">
+      <div class="progress-bar" id="progressBar"></div>
+    </div>
+    <div class="progress-phase" id="progressPhase">Initialising</div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
 </html>
