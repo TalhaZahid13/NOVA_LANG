@@ -1,303 +1,378 @@
-# code_generator.py — NovaLang Assembly-like Code Generator
+# code_generator.py — NovaLang 8086 Assembly Code Generator
 #
-# Generates pseudo-assembly from optimized TAC.
-# Register set: R0-R7 (general purpose) + RET (return value)
-# Strategy: linear scan allocator — allocate on first use, spill LRU when full.
+# Emits MASM-compatible 8086 real-mode assembly from optimised TAC.
+# Segment model : .MODEL SMALL  (.DATA + .CODE)
+# I/O           : DOS INT 21h
+# Registers     : AX BX CX DX SI DI  (16-bit general-purpose)
+# Strategy      : AX = primary accumulator, BX = secondary operand.
+#                 All variables live in .DATA as DW; temps too.
+#                 Results are stored back to memory after each instruction,
+#                 keeping the generated code simple and always correct.
 
-import copy
+# ── Built-in helper procedures ────────────────────────────────────────────────
 
-REGISTERS = [f'R{i}' for i in range(8)]
-RET_REG   = 'RET'
+_PRINT_INT_PROC = """\
+;-------------------------------------------------------------
+; PRINT_INT — prints signed integer in AX, then CR+LF
+;-------------------------------------------------------------
+PRINT_INT   PROC    NEAR
+            PUSH    AX
+            PUSH    BX
+            PUSH    CX
+            PUSH    DX
+            CMP     AX, 0
+            JGE     @@PI_POS
+            PUSH    AX
+            MOV     DL, '-'
+            MOV     AH, 02h
+            INT     21h
+            POP     AX
+            NEG     AX
+@@PI_POS:
+            MOV     BX, 10
+            XOR     CX, CX
+@@PI_PUSH:
+            XOR     DX, DX
+            DIV     BX
+            PUSH    DX
+            INC     CX
+            TEST    AX, AX
+            JNZ     @@PI_PUSH
+@@PI_PRINT:
+            POP     DX
+            ADD     DL, '0'
+            MOV     AH, 02h
+            INT     21h
+            LOOP    @@PI_PRINT
+            MOV     DL, 0Dh
+            MOV     AH, 02h
+            INT     21h
+            MOV     DL, 0Ah
+            MOV     AH, 02h
+            INT     21h
+            POP     DX
+            POP     CX
+            POP     BX
+            POP     AX
+            RET
+PRINT_INT   ENDP"""
+
+_PRINT_STR_PROC = """\
+;-------------------------------------------------------------
+; PRINT_STR — prints '$'-terminated string whose offset is in
+;             DX (DS already set), then CR+LF
+;-------------------------------------------------------------
+PRINT_STR   PROC    NEAR
+            PUSH    AX
+            PUSH    DX
+            MOV     AH, 09h
+            INT     21h
+            MOV     DL, 0Dh
+            MOV     AH, 02h
+            INT     21h
+            MOV     DL, 0Ah
+            MOV     AH, 02h
+            INT     21h
+            POP     DX
+            POP     AX
+            RET
+PRINT_STR   ENDP"""
 
 
-class RegisterAllocator:
-    """Simple linear-scan style allocator with LRU spill."""
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _is_const(val):
+    if val is None:
+        return False
+    if val in ('true', 'false'):
+        return True
+    if isinstance(val, str) and val.startswith('"'):
+        return True
+    try:
+        float(str(val))
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _imm(val):
+    """Convert a TAC constant to an 8086 immediate literal."""
+    if val == 'true':
+        return '1'
+    if val == 'false':
+        return '0'
+    if isinstance(val, str) and val.startswith('"'):
+        return val          # handled as string separately
+    return str(val)
+
+
+def _masm_str(raw):
+    """Strip surrounding quotes, escape for MASM DB directive."""
+    s = raw
+    if isinstance(s, str) and s.startswith('"') and s.endswith('"'):
+        s = s[1:-1]
+    # Replace internal single quotes with doubled single quotes for MASM
+    return s.replace("'", "''")
+
+
+def _op8086(op_sym):
+    return {
+        '+':  'ADD',  '-':  'SUB',
+        '&&': 'AND',  '||': 'OR',
+    }.get(op_sym)
+
+
+# ── Main code generator ───────────────────────────────────────────────────────
+
+class X86Generator:
 
     def __init__(self):
-        self._reg_to_var  = {}   # reg  -> var name currently held
-        self._var_to_reg  = {}   # var  -> register
-        self._lru         = []   # MRU at end, LRU at start
-        self._spill_mem   = {}   # var -> spill slot label
-        self._spill_count = 0
-        self.assembly     = []   # emitted assembly lines
+        self._data  = []        # .DATA section lines
+        self._code  = []        # .CODE section lines (MAIN body)
+        self._funcs = []        # additional PROC blocks
+        self._decl  = set()     # already-declared variable names
+        self._strs  = {}        # string_value -> label  (for print)
+        self._str_vars = set()  # variable names that hold string offsets
+        self._sc    = 0         # string constant counter
+        self._cc    = 0         # comparison label counter
+        self._in_func = None    # current function name (or None for MAIN)
+        self._func_returned = False  # True after a 'return' in current function
+        self._param_buf = []    # accumulated params before CALL
 
-    # ── Register management ───────────────────────────────────────────────────
+    # ── Emitters ──────────────────────────────────────────────────────────────
 
-    def _spill_label(self, var):
-        if var not in self._spill_mem:
-            self._spill_count += 1
-            self._spill_mem[var] = f'__spill_{var}'
-        return self._spill_mem[var]
-
-    def _free_reg(self, reg):
-        if reg in self._reg_to_var:
-            old = self._reg_to_var.pop(reg)
-            self._var_to_reg.pop(old, None)
-            if old in self._lru:
-                self._lru.remove(old)
-
-    def _evict_lru(self):
-        """Spill the least-recently-used variable to memory."""
-        if not self._lru:
-            return None
-        victim_var = self._lru.pop(0)
-        victim_reg = self._var_to_reg.pop(victim_var, None)
-        if victim_reg:
-            slot = self._spill_label(victim_var)
-            self.assembly.append(f'    STORE {slot}, {victim_reg}    ; spill {victim_var}')
-            self._reg_to_var.pop(victim_reg, None)
-            return victim_reg
-        return None
-
-    def _get_free_reg(self):
-        used = set(self._var_to_reg.values())
-        for r in REGISTERS:
-            if r not in used:
-                return r
-        return self._evict_lru()
-
-    def _touch(self, var):
-        if var in self._lru:
-            self._lru.remove(var)
-        self._lru.append(var)
-
-    # ── Public interface ───────────────────────────────────────────────────────
-
-    def load(self, var):
-        """Ensure var is in a register; return the register name."""
-        if var in self._var_to_reg:
-            self._touch(var)
-            return self._var_to_reg[var]
-
-        reg = self._get_free_reg()
-        if not reg:
-            reg = REGISTERS[0]   # fallback (should not happen with 8 regs)
-
-        # Was it spilled?
-        if var in self._spill_mem:
-            slot = self._spill_mem[var]
-            self.assembly.append(f'    LOAD {reg}, {slot}    ; reload {var}')
+    def _e(self, line):
+        """Emit a code line (into current function or MAIN)."""
+        if self._in_func is not None:
+            self._funcs.append(line)
         else:
-            self.assembly.append(f'    LOAD {reg}, {var}')
+            self._code.append(line)
 
-        self._reg_to_var[reg] = var
-        self._var_to_reg[var] = reg
-        self._touch(var)
-        return reg
+    def _decl_var(self, name):
+        if name not in self._decl:
+            self._decl.add(name)
+            self._data.append(f'        {name:<16} DW      0')
 
-    def load_const(self, val):
-        """Load a constant into a fresh register; return the register.
+    def _decl_str(self, raw_val):
+        """Declare a string constant, return its label."""
+        if raw_val not in self._strs:
+            self._sc += 1
+            lbl = f'STR_{self._sc:03d}'
+            self._strs[raw_val] = lbl
+            s = _masm_str(raw_val)
+            self._data.append(f"        {lbl:<16} DB      '{s}', '$'")
+        return self._strs[raw_val]
 
-        Registers the allocated register with a synthetic placeholder name so
-        _get_free_reg() cannot hand it out again to the next load_const call
-        within the same instruction.  Without this, both operands of a binop
-        land in the same register and e.g. ADD R2, R2 computes src2+src2
-        instead of src1+src2.
-        """
-        reg = self._get_free_reg() or REGISTERS[0]
-        self.assembly.append(f'    MOV  {reg}, {val}')
-        placeholder = f'__k{self._spill_count}'
-        self._spill_count += 1
-        old = self._reg_to_var.get(reg)
-        if old:
-            self._var_to_reg.pop(old, None)
-            if old in self._lru:
-                self._lru.remove(old)
-        self._reg_to_var[reg] = placeholder
-        self._var_to_reg[placeholder] = reg
-        self._lru.append(placeholder)
-        return reg
+    # ── Load helpers ──────────────────────────────────────────────────────────
 
-    def store(self, reg, var):
-        """Write register back to a named variable memory location."""
-        self.assembly.append(f'    STORE {var}, {reg}')
+    def _load_ax(self, val):
+        """Put val into AX."""
+        if _is_const(val):
+            self._e(f'        MOV     AX, {_imm(val)}')
+        else:
+            self._decl_var(val)
+            self._e(f'        MOV     AX, [{val}]')
 
-    def assign_reg(self, reg, var):
-        """Record that reg now holds var (without emitting STORE)."""
-        old = self._reg_to_var.get(reg)
-        if old and old != var:
-            self._var_to_reg.pop(old, None)
-            if old in self._lru:
-                self._lru.remove(old)
-        self._reg_to_var[reg] = var
-        self._var_to_reg[var] = reg
-        self._touch(var)
+    def _load_bx(self, val):
+        """Put val into BX."""
+        if _is_const(val):
+            self._e(f'        MOV     BX, {_imm(val)}')
+        else:
+            self._decl_var(val)
+            self._e(f'        MOV     BX, [{val}]')
 
-    def invalidate(self, var):
-        reg = self._var_to_reg.pop(var, None)
-        if reg:
-            self._reg_to_var.pop(reg, None)
-        if var in self._lru:
-            self._lru.remove(var)
+    def _store_ax(self, dest):
+        """Store AX to dest."""
+        self._decl_var(dest)
+        self._e(f'        MOV     [{dest}], AX')
 
+    # ── Per-instruction generation ────────────────────────────────────────────
 
-class CodeGenerator:
-    def __init__(self):
-        self.assembly    = []
-        self.reg_map     = {}   # maps variable names to their last assigned register
-        self._param_buf  = []   # accumulated params before a call
-        self._label_set  = set()
-
-    # ── Helpers ───────────────────────────────────────────────────────────────
-
-    def _emit(self, line):
-        self.assembly.append(line)
-
-    def _is_const(self, val):
-        if val is None:
-            return False
-        if val in ('true', 'false'):
-            return True
-        if isinstance(val, str) and val.startswith('"'):
-            return True
-        try:
-            float(val)
-            return True
-        except (ValueError, TypeError):
-            return False
-
-    # ── Main generation ───────────────────────────────────────────────────────
-
-    def generate(self, instrs):
-        """Generate assembly from an optimized TAC instruction list."""
-        self.assembly = []
-        # Use a fresh allocator per function / global segment
-        alloc = RegisterAllocator()
-        alloc.assembly = self.assembly   # share the output list
-
-        self._emit('; ======================================================')
-        self._emit('; NovaLang Assembly Output')
-        self._emit('; ======================================================')
-        self._emit('; Registers: R0-R7 (general), RET (return value)')
-        self._emit('')
-
-        self._param_buf = []
-
-        for instr in instrs:
-            self._gen_instr(instr, alloc)
-
-        self._emit('')
-        self._emit('; ======================================================')
-        self._emit('; END OF PROGRAM')
-        self._emit('; ======================================================')
-
-        # Build register map from allocator state
-        reg_map = {}
-        for var, reg in alloc._var_to_reg.items():
-            reg_map[reg] = var
-
-        return {
-            'instructions': list(self.assembly),
-            'text': '\n'.join(self.assembly),
-            'register_map': reg_map,
-        }
-
-    # ── Per-instruction code generation ───────────────────────────────────────
-
-    def _gen_instr(self, instr, alloc):
+    def _gen(self, instr):
         op = instr.get('op')
 
-        # ── Labels ────────────────────────────────────────────────────────────
+        # ── Label ─────────────────────────────────────────────────────────────
         if op == 'label':
-            self._emit(f'{instr["label"]}:')
+            self._e(f'{instr["label"]}:')
             return
 
-        # ── Function boundaries ───────────────────────────────────────────────
+        # ── Function begin ────────────────────────────────────────────────────
         if op == 'func_begin':
-            args = ', '.join(instr.get('args') or [])
-            self._emit(f'')
-            self._emit(f'; --- FUNCTION {instr["func"]}({args}) ---')
-            self._emit(f'FUNCTION {instr["func"]}:')
-            self._emit(f'    PUSH BP')
-            self._emit(f'    MOV  BP, SP')
-            # parameters are passed on the stack — reference them by name
-            for i, p in enumerate(instr.get('args') or []):
-                self._emit(f'    LOAD R{i % 8}, [BP+{(i+1)*4}]    ; param {p}')
-                alloc.assign_reg(f'R{i % 8}', p)
+            name   = instr['func']
+            params = instr.get('args') or []
+            self._in_func = name
+            self._func_returned = False
+            self._funcs += [
+                '',
+                f';-------------------------------------------------------------',
+                f'; FUNCTION  {name}',
+                f';-------------------------------------------------------------',
+                f'{name}       PROC    NEAR',
+                f'        PUSH    BP',
+                f'        MOV     BP, SP',
+            ]
+            for i, p in enumerate(params):
+                offset = (i + 2) * 2   # BP+4 = first param (after saved BP + ret addr)
+                self._decl_var(p)
+                self._funcs.append(
+                    f'        MOV     AX, [BP+{offset}]')
+                self._funcs.append(
+                    f'        MOV     [{p}], AX          ; param {p}')
             return
 
+        # ── Function end ──────────────────────────────────────────────────────
         if op == 'func_end':
-            self._emit(f'    POP  BP')
-            self._emit(f'    RET')
-            self._emit(f'END_FUNCTION')
-            self._emit(f'')
+            if not self._func_returned:
+                # No explicit return — emit default void return
+                self._e('        POP     BP')
+                self._e('        RET')
+            self._funcs += [
+                f'{self._in_func}       ENDP',
+                '',
+            ]
+            self._in_func = None
+            self._func_returned = False
             return
 
-        # ── Simple assignment ─────────────────────────────────────────────────
+        # ── assign  dest = src ───────────────────────────────────────────────
         if op == 'assign':
-            dest = instr['dest']
             src  = instr['src1']
-            if self._is_const(src):
-                reg = alloc.load_const(src)
+            dest = instr['dest']
+            self._e(f'        ; {instr.get("text","")}')
+            if isinstance(src, str) and src.startswith('"'):
+                # String literal: store OFFSET of its .DATA label in the variable
+                lbl = self._decl_str(src)
+                self._decl_var(dest)
+                self._e(f'        MOV     AX, OFFSET {lbl}')
+                self._e(f'        MOV     [{dest}], AX')
+                self._str_vars.add(dest)
             else:
-                reg = alloc.load(src)
-            self._emit(f'    STORE {dest}, {reg}')
-            alloc.assign_reg(reg, dest)
+                self._load_ax(src)
+                self._store_ax(dest)
             return
 
-        # ── Binary operation ──────────────────────────────────────────────────
+        # ── binop  dest = src1  op  src2 ─────────────────────────────────────
         if op == 'binop':
             dest   = instr['dest']
             src1   = instr['src1']
             src2   = instr['src2']
             op_sym = instr['op_sym']
+            self._e(f'        ; {instr.get("text","")}')
 
-            if self._is_const(src1):
-                r1 = alloc.load_const(src1)
-            else:
-                r1 = alloc.load(src1)
+            if op_sym == '*':
+                # MUL: AX = AX * BX  (result in DX:AX, we use AX)
+                self._load_ax(src1)
+                self._load_bx(src2)
+                self._e('        MUL     BX')
+                self._store_ax(dest)
 
-            if self._is_const(src2):
-                r2 = alloc.load_const(src2)
-            else:
-                r2 = alloc.load(src2)
+            elif op_sym == '/':
+                # IDIV: AX / BX  → quotient in AX
+                self._load_ax(src1)
+                self._e('        CWD')           # sign-extend AX → DX:AX
+                self._load_bx(src2)
+                self._e('        IDIV    BX')
+                self._store_ax(dest)
 
-            asm_op = self._op_to_asm(op_sym)
+            elif op_sym == '%':
+                # IDIV: remainder in DX
+                self._load_ax(src1)
+                self._e('        CWD')
+                self._load_bx(src2)
+                self._e('        IDIV    BX')
+                self._e(f'        MOV     AX, DX')
+                self._store_ax(dest)
 
-            if op_sym in ('==', '!=', '>', '<', '>=', '<='):
-                self._emit(f'    CMP  {r1}, {r2}')
-                self._emit(f'    {asm_op} {dest}')
-                # Result is a boolean stored in dest's location as 0/1
-                alloc.assign_reg(r1, dest)
-            else:
-                self._emit(f'    {asm_op} {r1}, {r2}')
-                alloc.assign_reg(r1, dest)
+            elif op_sym in ('+', '-', '&&', '||'):
+                asm = _op8086(op_sym)
+                self._load_ax(src1)
+                self._load_bx(src2)
+                self._e(f'        {asm:<8}AX, BX')
+                self._store_ax(dest)
 
+            elif op_sym in ('==', '!=', '>', '<', '>=', '<='):
+                # 8086 has no SETCC — use conditional jump idiom
+                self._cc += 1
+                n    = self._cc
+                jcc  = {'==':'JE', '!=':'JNE', '>':'JG',
+                        '<':'JL', '>=':'JGE', '<=':'JLE'}[op_sym]
+                self._load_ax(src1)
+                self._load_bx(src2)
+                self._e(f'        CMP     AX, BX')
+                self._e(f'        {jcc:<8}@@CMP_T_{n}')
+                self._e(f'        MOV     AX, 0')
+                self._e(f'        JMP     @@CMP_E_{n}')
+                self._e(f'@@CMP_T_{n}:')
+                self._e(f'        MOV     AX, 1')
+                self._e(f'@@CMP_E_{n}:')
+                self._store_ax(dest)
             return
 
-        # ── Unary operations ──────────────────────────────────────────────────
+        # ── unary_neg  dest = -src ────────────────────────────────────────────
         if op == 'unary_neg':
-            src = instr['src1']
-            r   = alloc.load(src) if not self._is_const(src) else alloc.load_const(src)
-            self._emit(f'    NEG  {r}')
-            alloc.assign_reg(r, instr['dest'])
+            self._e(f'        ; {instr.get("text","")}')
+            self._load_ax(instr['src1'])
+            self._e('        NEG     AX')
+            self._store_ax(instr['dest'])
             return
 
+        # ── unary_not  dest = !src ────────────────────────────────────────────
         if op == 'unary_not':
-            src = instr['src1']
-            r   = alloc.load(src) if not self._is_const(src) else alloc.load_const(src)
-            self._emit(f'    NOT  {r}')
-            alloc.assign_reg(r, instr['dest'])
+            self._e(f'        ; {instr.get("text","")}')
+            self._load_ax(instr['src1'])
+            self._e('        XOR     AX, 1')    # flip bit-0 (boolean NOT)
+            self._store_ax(instr['dest'])
             return
 
-        # ── Conditional jump ──────────────────────────────────────────────────
+        # ── if_false  if !src goto target ─────────────────────────────────────
         if op == 'if_false':
-            src = instr['src1']
-            r   = alloc.load(src) if not self._is_const(src) else alloc.load_const(src)
-            self._emit(f'    CMP  {r}, 0')
-            self._emit(f'    JE   {instr["target"]}')
+            self._e(f'        ; {instr.get("text","")}')
+            self._load_ax(instr['src1'])
+            self._e('        CMP     AX, 0')
+            self._e(f'        JE      {instr["target"]}')
             return
 
+        # ── if_true  if src goto target ───────────────────────────────────────
         if op == 'if_true':
-            src = instr['src1']
-            r   = alloc.load(src) if not self._is_const(src) else alloc.load_const(src)
-            self._emit(f'    CMP  {r}, 1')
-            self._emit(f'    JE   {instr["target"]}')
+            self._e(f'        ; {instr.get("text","")}')
+            self._load_ax(instr['src1'])
+            self._e('        CMP     AX, 1')
+            self._e(f'        JE      {instr["target"]}')
             return
 
-        # ── Unconditional jump ────────────────────────────────────────────────
+        # ── jump  goto target ─────────────────────────────────────────────────
         if op == 'jump':
-            self._emit(f'    JMP  {instr["target"]}')
+            self._e(f'        JMP     {instr["target"]}')
+            return
+
+        # ── print  (show statement) ───────────────────────────────────────────
+        if op == 'print':
+            src = instr['src1']
+            self._e(f'        ; {instr.get("text","")}')
+            if isinstance(src, str) and src.startswith('"'):
+                # Inline string literal
+                lbl = self._decl_str(src)
+                self._e(f'        LEA     DX, {lbl}')
+                self._e('        CALL    PRINT_STR')
+            elif src in self._str_vars:
+                # Variable holding a string offset
+                self._decl_var(src)
+                self._e(f'        MOV     DX, [{src}]')
+                self._e('        CALL    PRINT_STR')
+            else:
+                self._load_ax(src)
+                self._e('        CALL    PRINT_INT')
+            return
+
+        # ── read  (take statement) ────────────────────────────────────────────
+        if op == 'read':
+            dest = instr['dest']
+            self._e(f'        ; {instr.get("text","")}')
+            # Simple: read a 16-bit integer from stdin via buffered input trick
+            # We use INT 21h/0Ah for buffered input then convert ASCII to integer
+            self._e('        ; -- read integer from stdin (simplified) --')
+            self._e('        CALL    READ_INT')
+            self._store_ax(dest)
             return
 
         # ── Function call ─────────────────────────────────────────────────────
@@ -306,67 +381,137 @@ class CodeGenerator:
             return
 
         if op == 'call':
-            for p in self._param_buf:
-                if self._is_const(p):
-                    rp = alloc.load_const(p)
+            self._e(f'        ; {instr.get("text","")}')
+            for p in reversed(self._param_buf):
+                if _is_const(p):
+                    self._e(f'        MOV     AX, {_imm(p)}')
+                    self._e('        PUSH    AX')
                 else:
-                    rp = alloc.load(p)
-                self._emit(f'    PUSH {rp}')
+                    self._decl_var(p)
+                    self._e(f'        MOV     AX, [{p}]')
+                    self._e('        PUSH    AX')
             self._param_buf = []
-            self._emit(f'    CALL {instr["func"]}')
+            self._e(f'        CALL    {instr["func"]}')
+            n = len(instr.get('args') or [])
+            if n:
+                self._e(f'        ADD     SP, {n * 2}')  # clean up stack args
             if instr.get('dest'):
-                self._emit(f'    MOV  R0, {RET_REG}')
-                alloc.assign_reg('R0', instr['dest'])
+                self._e(f'        MOV     [__ret], AX')
+                self._decl_var('__ret')
+                self._store_ax(instr['dest'])
             return
 
-        # ── Return ────────────────────────────────────────────────────────────
+        # ── return ────────────────────────────────────────────────────────────
         if op == 'return':
+            self._e(f'        ; {instr.get("text","")}')
             src = instr.get('src1')
             if src:
-                r = alloc.load(src) if not self._is_const(src) else alloc.load_const(src)
-                self._emit(f'    MOV  {RET_REG}, {r}')
-            self._emit(f'    POP  BP')
-            self._emit(f'    RET')
+                self._load_ax(src)
+            self._e('        POP     BP')
+            self._e('        RET')
+            self._func_returned = True
             return
 
-        # ── Print ─────────────────────────────────────────────────────────────
-        if op == 'print':
-            src = instr['src1']
-            if self._is_const(src):
-                self._emit(f'    PRINT {src}')
-            else:
-                r = alloc.load(src)
-                self._emit(f'    PRINT {r}')
-            return
+    # ── Public API ────────────────────────────────────────────────────────────
 
-        # ── Read ──────────────────────────────────────────────────────────────
-        if op == 'read':
-            dest = instr['dest']
-            self._emit(f'    READ R0')
-            self._emit(f'    STORE {dest}, R0')
-            alloc.assign_reg('R0', dest)
-            return
+    def generate(self, instrs):
+        self._data, self._code, self._funcs = [], [], []
+        self._decl, self._strs, self._str_vars = set(), {}, set()
+        self._sc = self._cc = 0
+        self._in_func = None
+        self._func_returned = False
+        self._param_buf = []
+        self._in_func = None
+        self._param_buf = []
 
-    # ── Operator mapping ──────────────────────────────────────────────────────
+        # ── Collect all variables / temps first (pre-scan) ───────────────────
+        for instr in instrs:
+            for field in ('dest', 'src1', 'src2'):
+                v = instr.get(field)
+                if v and not _is_const(v) and not (isinstance(v, str) and v.startswith('"')):
+                    pass   # declared lazily via _decl_var
 
-    def _op_to_asm(self, op_sym):
+        # ── Generate code ─────────────────────────────────────────────────────
+        for instr in instrs:
+            self._gen(instr)
+
+        # ── Assemble final output ─────────────────────────────────────────────
+        lines = []
+
+        lines += [
+            '; ============================================================',
+            '; NovaLang Compiler — 8086 Assembly Output',
+            '; Model  : .MODEL SMALL',
+            '; I/O    : DOS INT 21h',
+            '; Assembler: MASM / TASM compatible',
+            '; ============================================================',
+            '',
+            '        .MODEL  SMALL',
+            '        .STACK  200h',
+            '',
+        ]
+
+        # .DATA
+        lines.append('        .DATA')
+        lines += self._data
+        lines.append('')
+
+        # .CODE
+        lines += [
+            '        .CODE',
+            '',
+            '; ============================================================',
+            '; MAIN entry point',
+            '; ============================================================',
+            'MAIN    PROC',
+            '        MOV     AX, @DATA',
+            '        MOV     DS, AX',
+            '',
+        ]
+        lines += self._code
+        lines += [
+            '',
+            '        ; -- normal exit --',
+            '        MOV     AX, 4C00h',
+            '        INT     21h',
+            'MAIN    ENDP',
+            '',
+        ]
+
+        # Helper procedures
+        lines += [
+            _PRINT_INT_PROC,
+            '',
+            _PRINT_STR_PROC,
+            '',
+        ]
+
+        # User-defined functions
+        if self._funcs:
+            lines += self._funcs
+
+        lines += [
+            '        END     MAIN',
+        ]
+
+        # Build a human-readable register / variable summary
+        reg_map = {}
+        for name in sorted(self._decl):
+            reg_map[name] = 'DS:[' + name + ']'
+
         return {
-            '+':  'ADD',  '-':  'SUB',  '*':  'MUL',
-            '/':  'DIV',  '%':  'MOD',
-            '==': 'SETE', '!=': 'SETNE',
-            '>':  'SETG', '<':  'SETL',
-            '>=': 'SETGE','<=': 'SETLE',
-            '&&': 'AND',  '||': 'OR',
-        }.get(op_sym, 'NOP')
+            'instructions': lines,
+            'text':         '\n'.join(lines),
+            'register_map': reg_map,
+        }
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def generate_code(optimized_instrs):
-    """Generate assembly-like code from optimized TAC.
+    """Generate 8086 assembly from optimised TAC.
 
     Returns:
         { 'instructions': list[str], 'text': str, 'register_map': dict }
     """
-    cg = CodeGenerator()
-    return cg.generate(optimized_instrs)
+    return X86Generator().generate(optimized_instrs)

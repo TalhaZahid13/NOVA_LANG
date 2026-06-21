@@ -56,7 +56,7 @@
         <span class="phase-num">03</span>
         <span class="phase-meta">
           <span class="phase-name">Semantic Analysis</span>
-          <span class="phase-desc">Symbol table</span>
+          <span class="phase-desc">Annotated parse tree</span>
         </span>
         <span class="phase-badge" id="badge-semantic"></span>
       </button>
@@ -78,7 +78,7 @@
         <span class="phase-num">05</span>
         <span class="phase-meta">
           <span class="phase-name">Optimization</span>
-          <span class="phase-desc">5 passes</span>
+          <span class="phase-desc">9 passes · reduce code</span>
         </span>
         <span class="phase-badge" id="badge-optimization"></span>
       </button>
@@ -222,6 +222,26 @@
             <span class="pane-title" id="outputTitle">Pipeline Output</span>
           </div>
           <div class="output-tabs" id="outputTabs"></div>
+        </div>
+        <!-- Parser / Tree controls — shown only during Syntax phase -->
+        <div class="syntax-controls" id="syntaxControls" style="display:none">
+          <div class="syn-ctrl-group">
+            <label class="ctrl-label">Parser</label>
+            <select id="parserType" class="ctrl-select">
+              <option value="LR0">LR(0)</option>
+              <option value="SLR1" selected>SLR(1)</option>
+              <option value="LALR1">LALR(1)</option>
+              <option value="CLR1">CLR(1)</option>
+            </select>
+          </div>
+          <div class="syn-ctrl-group">
+            <label class="ctrl-label">Tree</label>
+            <select id="treeType" class="ctrl-select">
+              <option value="simple" selected>Simple Parse Tree</option>
+              <option value="annotated">Annotated Parse Tree</option>
+              <option value="ast">AST View</option>
+            </select>
+          </div>
         </div>
         <div class="output-body" id="outputBody">
           <div class="splash">
